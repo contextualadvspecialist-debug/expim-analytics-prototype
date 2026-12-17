@@ -1,0 +1,14 @@
+{
+  "postings": [
+    {
+      "posting_number": "OZ-1001-1",
+      "created_at": "2026-12-05",
+      "items": [{ "sku": "OZ-A-001", "quantity": 2, "price": 1500 }]
+    },
+    {
+      "posting_number": "OZ-1002-1",
+      "created_at": "2026-12-07",
+      "items": [{ "sku": "OZ-B-002", "quantity": 2, "price": 1200 }]
+    }
+  ]
+}

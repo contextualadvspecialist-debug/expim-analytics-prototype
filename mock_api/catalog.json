@@ -1,0 +1,12 @@
+{
+  "products": [
+    { "sku": "A", "name": "Товар А" },
+    { "sku": "B", "name": "Товар Б" }
+  ],
+  "marketplace_skus": [
+    { "sku": "A", "marketplace": "ozon", "external_sku": "OZ-A-001" },
+    { "sku": "A", "marketplace": "wb", "external_sku": "WB-A-001" },
+    { "sku": "B", "marketplace": "ozon", "external_sku": "OZ-B-002" },
+    { "sku": "B", "marketplace": "wb", "external_sku": "WB-B-002" }
+  ]
+}

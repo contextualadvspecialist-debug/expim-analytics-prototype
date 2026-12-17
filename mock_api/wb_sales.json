@@ -1,0 +1,5 @@
+{
+  "sales": [
+    { "saleID": "WB-2001", "date": "2026-12-06", "nmId": "WB-A-001", "quantity": 1, "price": 1500 }
+  ]
+}

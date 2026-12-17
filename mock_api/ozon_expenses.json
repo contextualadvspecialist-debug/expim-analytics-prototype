@@ -1,0 +1,20 @@
+{
+  "report": [
+    {
+      "report_id": "OZ-EXP-1",
+      "date": "2026-12-05",
+      "sku": "OZ-A-001",
+      "commission": 300,
+      "logistics": 100,
+      "ads": 150
+    },
+    {
+      "report_id": "OZ-EXP-2",
+      "date": "2026-12-07",
+      "sku": "OZ-B-002",
+      "commission": 240,
+      "logistics": 120,
+      "ads": 80
+    }
+  ]
+}

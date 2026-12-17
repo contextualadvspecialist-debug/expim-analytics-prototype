@@ -1,0 +1,14 @@
+{
+  "name": "expim-analytics-prototype",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Прототип модуля управленческой аналитики для товарного бизнеса (тестовое задание EXPIM)",
+  "engines": {
+    "node": ">=22.5"
+  },
+  "scripts": {
+    "start": "node src/server.js",
+    "seed": "node src/init-db.js --reset",
+    "test": "node --test"
+  }
+}

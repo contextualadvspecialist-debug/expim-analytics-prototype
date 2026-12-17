@@ -1,0 +1,12 @@
+{
+  "report": [
+    {
+      "report_id": "WB-EXP-1",
+      "date": "2026-12-06",
+      "sku": "WB-A-001",
+      "commission": 150,
+      "logistics": 50,
+      "ads": 100
+    }
+  ]
+}

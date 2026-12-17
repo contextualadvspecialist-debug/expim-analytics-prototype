@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EXPIM · Управленческая аналитика</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230f766e'/%3E%3Ctext x='16' y='22' font-size='17' text-anchor='middle' fill='white' font-family='Arial' font-weight='bold'%3EE%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <div class="app">
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-mark" aria-hidden="true">E</div>
+        <div>
+          <div class="brand-title" id="hdr-title">EXPIM · Управленческая аналитика</div>
+          <div class="brand-sub" id="hdr-sub">Прототип модуля · Ozon и Wildberries</div>
+        </div>
+      </div>
+      <div class="period" role="group" aria-label="Период">
+        <label for="date-from">Период</label>
+        <input type="date" id="date-from" aria-label="Начало периода">
+        <span class="period-dash">—</span>
+        <input type="date" id="date-to" aria-label="Окончание периода">
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-reset-period">Весь период</button>
+      </div>
+      <div class="actions">
+        <button type="button" class="btn btn-secondary" id="btn-add-purchase">+ Поступление</button>
+        <button type="button" class="btn btn-primary" id="btn-add-sale">+ Продажа</button>
+      </div>
+    </header>
+
+    <main>
+      <section class="kpi-grid" id="kpi-grid" aria-label="Ключевые показатели"></section>
+
+      <div class="grid-2">
+        <section class="card" aria-labelledby="t-products">
+          <div class="card-head">
+            <h2 class="card-title" id="t-products">Прибыль по товарам</h2>
+            <span class="card-note" id="products-note"></span>
+          </div>
+          <div id="products-body"></div>
+        </section>
+
+        <div class="stack">
+          <section class="card" aria-labelledby="t-channels">
+            <div class="card-head">
+              <h2 class="card-title" id="t-channels">Каналы продаж</h2>
+              <span class="card-note">Ozon vs Wildberries</span>
+            </div>
+            <div id="channels-body"></div>
+          </section>
+
+          <section class="card" aria-labelledby="t-expenses">
+            <div class="card-head">
+              <h2 class="card-title" id="t-expenses">Структура расходов</h2>
+              <span class="card-note" id="expenses-note"></span>
+            </div>
+            <div id="expenses-body"></div>
+          </section>
+        </div>
+      </div>
+
+      <section class="card card-sales" aria-labelledby="t-sales">
+        <div class="card-head">
+          <h2 class="card-title" id="t-sales">Продажи</h2>
+          <span class="card-note">нажмите «Детали», чтобы увидеть расчёт по FIFO</span>
+        </div>
+        <div id="sales-body"></div>
+      </section>
+
+      <div class="grid-2">
+        <section class="card" aria-labelledby="t-stock">
+          <div class="card-head">
+            <h2 class="card-title" id="t-stock">Остатки на складе</h2>
+            <span class="card-note" id="stock-note"></span>
+          </div>
+          <div id="stock-body"></div>
+        </section>
+
+        <section class="card" aria-labelledby="t-purchases">
+          <div class="card-head">
+            <h2 class="card-title" id="t-purchases">Поступления</h2>
+            <span class="card-note">партии FIFO</span>
+          </div>
+          <div id="purchases-body"></div>
+        </section>
+      </div>
+
+      <footer class="footer">
+        <div id="sync-info"></div>
+        <div class="footer-actions">
+          <span>Суммы в рублях · себестоимость продаж — FIFO · маржинальность = чистая прибыль / выручка</span>
+          <button type="button" class="btn btn-ghost btn-sm" id="btn-sql">SQL отчётов</button>
+        </div>
+      </footer>
+    </main>
+  </div>
+
+  <div class="modal-backdrop" id="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title" id="modal">
+      <div class="modal-head">
+        <h2 id="modal-title"></h2>
+        <button type="button" class="icon-btn" id="modal-close" aria-label="Закрыть">×</button>
+      </div>
+      <div class="modal-body" id="modal-body"></div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast" role="status" hidden></div>
+  <script src="/app.js"></script>
+</body>
+</html>

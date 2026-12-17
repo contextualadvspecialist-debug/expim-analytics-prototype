@@ -1,0 +1,7 @@
+{
+  "purchases": [
+    { "id": "PUR-001", "date": "2026-12-01", "sku": "A", "qty": 1, "price": 800 },
+    { "id": "PUR-002", "date": "2026-12-03", "sku": "A", "qty": 3, "price": 1000 },
+    { "id": "PUR-003", "date": "2026-12-04", "sku": "B", "qty": 5, "price": 600 }
+  ]
+}
