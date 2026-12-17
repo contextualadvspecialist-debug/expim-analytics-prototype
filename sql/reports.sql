@@ -47,24 +47,31 @@ exp AS (
     FROM expenses e
    WHERE e.doc_date BETWEEN :date_from AND :date_to
    GROUP BY e.product_id
+),
+-- Ключи = товары с продажами ИЛИ с расходами: расход без продажи (sale_id = NULL) не теряется
+prod_keys AS (
+  SELECT product_id FROM rev
+  UNION
+  SELECT product_id FROM exp
 )
 SELECT p.id   AS product_id,
        p.sku  AS sku,
        p.name AS product_name,
-       rev.sold_qty AS sold_qty,
-       rev.revenue_kopecks AS revenue_kopecks,
+       COALESCE(rev.sold_qty, 0) AS sold_qty,
+       COALESCE(rev.revenue_kopecks, 0) AS revenue_kopecks,
        COALESCE(cogs.cogs_kopecks, 0) AS cogs_kopecks,
        COALESCE(exp.expenses_kopecks, 0) AS expenses_kopecks,
        COALESCE(exp.commission_kopecks, 0) AS commission_kopecks,
        COALESCE(exp.logistics_kopecks, 0) AS logistics_kopecks,
        COALESCE(exp.ads_kopecks, 0) AS ads_kopecks,
-       rev.revenue_kopecks - COALESCE(cogs.cogs_kopecks, 0) - COALESCE(exp.expenses_kopecks, 0) AS profit_kopecks,
-       ROUND((rev.revenue_kopecks - COALESCE(cogs.cogs_kopecks, 0) - COALESCE(exp.expenses_kopecks, 0)) * 100.0
+       COALESCE(rev.revenue_kopecks, 0) - COALESCE(cogs.cogs_kopecks, 0) - COALESCE(exp.expenses_kopecks, 0) AS profit_kopecks,
+       ROUND((COALESCE(rev.revenue_kopecks, 0) - COALESCE(cogs.cogs_kopecks, 0) - COALESCE(exp.expenses_kopecks, 0)) * 100.0
              / NULLIF(rev.revenue_kopecks, 0), 2) AS margin_percent
-  FROM rev
-  JOIN products p ON p.id = rev.product_id
-  LEFT JOIN cogs ON cogs.product_id = rev.product_id
-  LEFT JOIN exp  ON exp.product_id  = rev.product_id
+  FROM prod_keys
+  JOIN products p ON p.id = prod_keys.product_id
+  LEFT JOIN rev  ON rev.product_id  = prod_keys.product_id
+  LEFT JOIN cogs ON cogs.product_id = prod_keys.product_id
+  LEFT JOIN exp  ON exp.product_id  = prod_keys.product_id
  ORDER BY profit_kopecks DESC, p.name;
 
 -- name: by_marketplace
@@ -90,20 +97,27 @@ exp AS (
     FROM expenses e
    WHERE e.doc_date BETWEEN :date_from AND :date_to
    GROUP BY e.marketplace_code
+),
+-- Ключи = площадки с продажами ИЛИ с расходами: расход без продажи (sale_id = NULL) не теряется
+mp_keys AS (
+  SELECT marketplace_code FROM rev
+  UNION
+  SELECT marketplace_code FROM exp
 )
 SELECT m.code AS marketplace_code,
        m.name AS marketplace_name,
-       rev.sold_qty AS sold_qty,
-       rev.revenue_kopecks AS revenue_kopecks,
+       COALESCE(rev.sold_qty, 0) AS sold_qty,
+       COALESCE(rev.revenue_kopecks, 0) AS revenue_kopecks,
        COALESCE(cogs.cogs_kopecks, 0) AS cogs_kopecks,
        COALESCE(exp.expenses_kopecks, 0) AS expenses_kopecks,
-       rev.revenue_kopecks - COALESCE(cogs.cogs_kopecks, 0) - COALESCE(exp.expenses_kopecks, 0) AS profit_kopecks,
-       ROUND((rev.revenue_kopecks - COALESCE(cogs.cogs_kopecks, 0) - COALESCE(exp.expenses_kopecks, 0)) * 100.0
+       COALESCE(rev.revenue_kopecks, 0) - COALESCE(cogs.cogs_kopecks, 0) - COALESCE(exp.expenses_kopecks, 0) AS profit_kopecks,
+       ROUND((COALESCE(rev.revenue_kopecks, 0) - COALESCE(cogs.cogs_kopecks, 0) - COALESCE(exp.expenses_kopecks, 0)) * 100.0
              / NULLIF(rev.revenue_kopecks, 0), 2) AS margin_percent
-  FROM rev
-  JOIN marketplaces m ON m.code = rev.marketplace_code
-  LEFT JOIN cogs ON cogs.marketplace_code = rev.marketplace_code
-  LEFT JOIN exp  ON exp.marketplace_code  = rev.marketplace_code
+  FROM mp_keys
+  JOIN marketplaces m ON m.code = mp_keys.marketplace_code
+  LEFT JOIN rev  ON rev.marketplace_code  = mp_keys.marketplace_code
+  LEFT JOIN cogs ON cogs.marketplace_code = mp_keys.marketplace_code
+  LEFT JOIN exp  ON exp.marketplace_code  = mp_keys.marketplace_code
  ORDER BY profit_kopecks DESC, m.name;
 
 -- name: expense_structure

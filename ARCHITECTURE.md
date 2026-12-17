@@ -76,7 +76,7 @@ flowchart LR
 | Приём | `src/db.js: importMockData` | landing zone `raw_api_events`, `payload_hash`, `sync_log` |
 | Канон | `sql/schema.sql` | товары, маппинг SKU, партии, продажи, расходы, возвраты |
 | Расчёт | `src/fifo.js`, `src/money.js`, `recalcFifo` | FIFO-распределение, разбор денег, материализация `sale_lot_allocations` |
-| Отчётность | `sql/reports.sql`, `src/db.js: getReports/getStock` | 4 именованных SQL-запроса, остатки на дату через FIFO |
+| Отчётность | `sql/reports.sql`, `src/db.js: getReports/getStock` | 4 именованных SQL-запроса; остатки на дату — SQL по материализованной `sale_lot_allocations` |
 | Транспорт | `src/server.js` | REST API, статика, валидация периода/тела, коды ошибок |
 | Представление | `public/index.html`, `app.js`, `styles.css` | дашборд, модалки детализации/форм/SQL, тосты |
 
@@ -94,6 +94,7 @@ erDiagram
     products ||--o{ sales : "product_id"
     products ||--o{ expenses : "product_id"
     products ||--o{ returns : "product_id"
+    marketplaces ||--o{ returns : "code"
     sales ||--o{ sale_lot_allocations : "sale_id"
     purchase_lots ||--o{ sale_lot_allocations : "lot_id"
     sales ||--o{ expenses : "sale_id"
@@ -182,9 +183,9 @@ erDiagram
 | `sync_log` | журнал синхронизаций | `source`, `started_at`, `finished_at`, `status`, `rows_received`, `rows_upserted`, `note` |
 | `purchase_lots` | поступление = партия (слой FIFO) | `external_id` UNIQUE (NULL — ручной ввод), `product_id` FK, `doc_date`, `qty > 0`, `unit_price_kopecks >= 0` |
 | `sales` | продажа | `external_id` UNIQUE (NULL — ручной ввод), `marketplace_code` FK, `product_id` FK, `doc_date`, `qty > 0`, `unit_price_kopecks >= 0` |
-| `returns` | возвраты (схема; логика не реализована) | `external_id` UNIQUE, `sale_id` FK, `qty > 0`, `amount_kopecks` |
+| `returns` | возвраты (схема; логика не реализована) | `external_id` UNIQUE, `sale_id` FK, `qty > 0`, `amount_kopecks DEFAULT 0 CHECK (amount_kopecks >= 0)` |
 | `expenses` | расходы, привязанные к продаже | `external_id` UNIQUE, `sale_id` FK (NULL допустим), `expense_type` ∈ `commission, logistics, ads, other`, `amount_kopecks >= 0`, `doc_date` |
-| `sale_lot_allocations` | результат FIFO: какие партии списаны продажей | PK `(sale_id, lot_id)`, `qty > 0`, `unit_cost_kopecks >= 0`; обе ссылки с `ON DELETE CASCADE` (продажа) |
+| `sale_lot_allocations` | результат FIFO: какие партии списаны продажей | PK `(sale_id, lot_id)`, `qty > 0`, `unit_cost_kopecks >= 0`; `sale_id` с `ON DELETE CASCADE`, `lot_id` — FK без каскада |
 
 Индексы (`sql/schema.sql`): `idx_lots_product_date (product_id, doc_date, id)`, `idx_sales_date (doc_date)`, `idx_sales_product_date (product_id, doc_date)`, `idx_sales_market_date (marketplace_code, doc_date)`, `idx_expenses_date (doc_date)`, `idx_expenses_sale (sale_id)`, `idx_alloc_lot (lot_id)`.
 
@@ -193,7 +194,7 @@ erDiagram
 - **Товар — один, артикулов на площадках — много.** Внутренний `products.sku` (`A`, `B`) — ключ учёта. Внешние идентификаторы Ozon и WB (`OZ-A-001`, `WB-A-001`) живут в `marketplace_skus` и сводятся к одному `product_id`. Поэтому продажи на разных площадках и закупки сходятся в одном товаре без дублирования.
 - **Поступление — это партия (`purchase_lots`).** Один товар закупается несколько раз по разным ценам — это несколько строк с разными `doc_date` и `unit_price_kopecks`. Партия — слой FIFO.
 - **Продажа (`sales`) не хранит себестоимость.** Себестоимость определяется FIFO-раскладкой `sale_lot_allocations`: `(sale_id, lot_id, qty, unit_cost_kopecks)`. Себестоимость продажи = `SUM(qty * unit_cost_kopecks)` по её строкам; `SUM(qty)` по продаже всегда равен `sales.qty` (инвариант движка). Цена партии дублируется в раскладке, чтобы отчёты и детализация не джойнили лишний раз, а при изменении данных пересчёт перезаписывает раскладку целиком.
-- **Финансовые операции — `expenses` и `returns`.** Расходы (`commission`, `logistics`, `ads`, `other`) привязаны к продаже через `sale_id`; в прототипе связь устанавливается при нормализации по совпадению «площадка + товар + дата». Если продажи нет, `sale_id` = NULL — расход всё равно попадёт в сводку и структуру расходов по дате, но не в детализацию конкретной продажи. Возвраты (`returns`) ссылаются на `sales.id` и сторнируют её (таблица в схеме, логика — следующий шаг).
+- **Финансовые операции — `expenses` и `returns`.** Расходы (`commission`, `logistics`, `ads`, `other`) привязаны к продаже через `sale_id`; в прототипе связь устанавливается при нормализации по совпадению «площадка + товар + дата». Если продажи нет, `sale_id` = NULL — расход всё равно попадёт в сводку, структуру расходов и разрезы по товару/площадке (ключи разрезов = продажи ∪ расходы), но не в детализацию конкретной продажи. Возвраты (`returns`) ссылаются на `sales.id` и сторнируют её (таблица в схеме, логика — следующий шаг).
 - **Связь через дату (`doc_date`).** Все отчёты фильтруют по `doc_date` и не зависят от `created_at`/`id`, поэтому задним числом внесённая операция встаёт в свой период.
 
 ## 5. FIFO: правила и пересчёт
@@ -211,8 +212,8 @@ erDiagram
 Материализация (`src/db.js: recalcFifo`): `DELETE FROM sale_lot_allocations` + полный пересчёт + `INSERT` в той же транзакции `BEGIN IMMEDIATE`, что и изменение. Следствия:
 
 - поступление задним числом автоматически меняет себестоимость прошлых продаж (очередь FIFO перестраивается);
-- остатки (`getStock`) и остаток каждой партии (`listPurchases.remaining_qty`) всегда согласованы с продажами;
-- чтение отчётов не пересчитывает FIFO — берёт готовую раскладку.
+- остатки (`getStock`) и остаток каждой партии (`listPurchases.remaining_qty`, на конец периода `to`) всегда согласованы с продажами и считаются SQL-ом по материализованной `sale_lot_allocations`, без пересчёта FIFO на чтении: аллокации продаж с `doc_date <= D` не зависят от более поздних продаж (префиксное свойство FIFO);
+- чтение отчётов не пересчитывает FIFO — берёт готовую раскладку; `computeFifoSales` вызывается только в `recalcFifo` (мутации).
 
 Ручная продажа (`createSale`): `INSERT INTO sales` → `recalcFifo`; при `InsufficientStockError` транзакция откатывается, API возвращает 422 с текстом «Недостаточно остатка товара «…» на …: доступно N шт, запрошено M шт. Продажа не добавлена.».
 
@@ -247,7 +248,7 @@ erDiagram
    - `sales`: upsert по `external_id` (`ON CONFLICT(external_id) DO UPDATE`); у Ozon при нескольких `items` в одном постинге ключ продажи — `posting_number:sku`;
    - `purchase_lots`: upsert по `id` закупки;
    - `expenses`: `external_id = <report_id>:<тип>`, `sale_id` ищется по `(площадка, товар, дата)`;
-   - цены проходят `parseRubToKopecks`; некорректная цена — ошибка импорта.
+   - цены проходят `parseRubToKopecks` (не больше 2 знаков после запятой, неотрицательные); даты продаж Ozon/WB и расходов проверяются `isIsoDate`; некорректная цена или дата — ошибка импорта с откатом всей транзакции.
 4. **Пересчёт и журнал**: `recalcFifo` + запись в `sync_log` на источник (`rows_received`, `rows_upserted`, `status = 'ok'`). В интерфейсе из `sync_log` выводится «последняя синхронизация».
 
 ### 6.2. Проверяемые свойства

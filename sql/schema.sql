@@ -84,7 +84,7 @@ CREATE TABLE IF NOT EXISTS returns (
   product_id       INTEGER NOT NULL REFERENCES products(id),
   doc_date         TEXT NOT NULL,
   qty              INTEGER NOT NULL CHECK (qty > 0),
-  amount_kopecks   INTEGER NOT NULL DEFAULT 0
+  amount_kopecks   INTEGER NOT NULL DEFAULT 0 CHECK (amount_kopecks >= 0)
 );
 
 -- Расходы: в прототипе относятся к продаже (sale_id); в проде возможны и расходы периода без привязки

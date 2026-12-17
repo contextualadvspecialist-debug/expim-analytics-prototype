@@ -223,6 +223,9 @@ function importMockData(db, { mockDir = MOCK_DIR } = {}) {
       .all();
     for (const raw of rawOzonSales) {
       const posting = JSON.parse(raw.payload);
+      if (!isIsoDate(posting.created_at)) {
+        throw new Error(`Некорректная дата в продаже Ozon ${raw.external_id}: ${posting.created_at}`);
+      }
       const items = posting.items || [];
       for (const item of items) {
         const externalId = items.length > 1 ? `${posting.posting_number}:${item.sku}` : posting.posting_number;
@@ -241,6 +244,7 @@ function importMockData(db, { mockDir = MOCK_DIR } = {}) {
       .all();
     for (const raw of rawWbSales) {
       const s = JSON.parse(raw.payload);
+      if (!isIsoDate(s.date)) throw new Error(`Некорректная дата в продаже WB ${s.saleID}: ${s.date}`);
       upsertSale.run(
         s.saleID,
         'wb',
@@ -270,6 +274,7 @@ function importMockData(db, { mockDir = MOCK_DIR } = {}) {
       .all();
     for (const raw of rawExpenses) {
       const e = JSON.parse(raw.payload);
+      if (!isIsoDate(e.date)) throw new Error(`Некорректная дата в расходе ${raw.external_id}: ${e.date}`);
       const marketplace = raw.source;
       const productId = productByMarketplaceSku(marketplace, e.sku);
       const saleRow = findSale.get(marketplace, productId, e.date);
@@ -312,6 +317,8 @@ function getMeta(db) {
          SELECT doc_date AS d FROM sales
          UNION ALL
          SELECT doc_date AS d FROM purchase_lots
+         UNION ALL
+         SELECT doc_date AS d FROM expenses
        )`
     )
     .get();
@@ -344,15 +351,23 @@ function getReports(db, dateFrom, dateTo) {
 }
 
 function getStock(db, asOfDate) {
+  // Остаток партии на дату = приход минус списания по материализованной FIFO-раскладке.
+  // Аллокации продаж с doc_date <= asOfDate не зависят от более поздних продаж (префиксное свойство FIFO),
+  // поэтому пересчитывать FIFO на каждом GET не нужно.
   const lots = db
     .prepare(
-      'SELECT id, product_id, doc_date, qty, unit_price_kopecks FROM purchase_lots WHERE doc_date <= ? ORDER BY doc_date, id'
+      `SELECT l.id, l.product_id, l.doc_date, l.qty, l.unit_price_kopecks,
+              l.qty - COALESCE((
+                SELECT SUM(a.qty)
+                  FROM sale_lot_allocations a
+                  JOIN sales s ON s.id = a.sale_id
+                 WHERE a.lot_id = l.id AND s.doc_date <= ?
+              ), 0) AS remaining_qty
+         FROM purchase_lots l
+        WHERE l.doc_date <= ?
+        ORDER BY l.doc_date, l.id`
     )
-    .all(asOfDate);
-  const sales = db
-    .prepare('SELECT id, product_id, doc_date, qty FROM sales WHERE doc_date <= ? ORDER BY doc_date, id')
-    .all(asOfDate);
-  const { remainingByLot } = computeFifoSales(lots, sales);
+    .all(asOfDate, asOfDate);
 
   const products = db.prepare('SELECT id, sku, name FROM products ORDER BY name').all();
   const byProduct = new Map(
@@ -362,7 +377,7 @@ function getStock(db, asOfDate) {
     ])
   );
   for (const lot of lots) {
-    const remaining = remainingByLot.get(lot.id) ?? 0;
+    const remaining = Number(lot.remaining_qty);
     if (remaining <= 0) continue;
     const item = byProduct.get(lot.product_id);
     if (!item) continue;
@@ -465,29 +480,30 @@ function getSaleDetail(db, id) {
 }
 
 function listPurchases(db, dateFrom, dateTo) {
-  const allLots = db
-    .prepare('SELECT id, product_id, doc_date, qty, unit_price_kopecks FROM purchase_lots ORDER BY doc_date, id')
-    .all();
-  const allSales = db.prepare('SELECT id, product_id, doc_date, qty FROM sales ORDER BY doc_date, id').all();
-  const { remainingByLot } = computeFifoSales(allLots, allSales);
-
+  // remaining_qty — остаток партии на конец периода (dateTo), тот же расчёт, что и в getStock
   const rows = db
     .prepare(
-      `SELECT l.id, l.external_id, l.product_id, p.name AS product_name, l.doc_date, l.qty, l.unit_price_kopecks,
-              l.qty * l.unit_price_kopecks AS total_kopecks, l.created_at
+      `SELECT l.id, l.external_id, l.product_id, p.name AS product_name, l.doc_date, l.qty,
+              l.unit_price_kopecks, l.qty * l.unit_price_kopecks AS total_kopecks, l.created_at,
+              l.qty - COALESCE((
+                SELECT SUM(a.qty)
+                  FROM sale_lot_allocations a
+                  JOIN sales s ON s.id = a.sale_id
+                 WHERE a.lot_id = l.id AND s.doc_date <= ?
+              ), 0) AS remaining_qty
          FROM purchase_lots l
          JOIN products p ON p.id = l.product_id
         WHERE l.doc_date BETWEEN ? AND ?
         ORDER BY l.doc_date, l.id`
     )
-    .all(dateFrom, dateTo);
+    .all(dateTo, dateFrom, dateTo);
 
   return rows.map((row) => ({
     ...row,
     qty: Number(row.qty),
     unit_price_kopecks: Number(row.unit_price_kopecks),
     total_kopecks: Number(row.total_kopecks),
-    remaining_qty: remainingByLot.get(row.id) ?? 0,
+    remaining_qty: Number(row.remaining_qty),
   }));
 }
 
@@ -500,7 +516,7 @@ function getSyncLog(db, limit = 10) {
 function validateOperationInput(db, input, { needMarketplace }) {
   if (!input || typeof input !== 'object') throw new AppError(422, 'Некорректное тело запроса');
 
-  const productId = Number(input.product_id);
+  const productId = input.product_id;
   const product = Number.isInteger(productId)
     ? db.prepare('SELECT id, name, sku FROM products WHERE id = ?').get(productId)
     : null;
@@ -508,7 +524,7 @@ function validateOperationInput(db, input, { needMarketplace }) {
 
   if (!isIsoDate(input.doc_date)) throw new AppError(422, 'Дата должна быть в формате ГГГГ-ММ-ДД');
 
-  const qty = Number(input.qty);
+  const qty = input.qty;
   if (!Number.isInteger(qty) || qty <= 0 || qty > 1_000_000) {
     throw new AppError(422, 'Количество должно быть целым числом больше 0');
   }

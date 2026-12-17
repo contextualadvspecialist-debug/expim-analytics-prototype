@@ -208,3 +208,49 @@ test('API: отчётный SQL, журнал синхронизации, ста
   const missingStatic = await fetch(ctx.base + '/nope.html');
   assert.equal(missingStatic.status, 404);
 });
+
+test('API: тело запроса больше 1 МБ → 413, соединение не рвётся, сервер жив', async (t) => {
+  const ctx = await startTestServer();
+  t.after(() => ctx.close());
+
+  const big = JSON.stringify({
+    product_id: 1,
+    doc_date: '2026-12-09',
+    qty: 1,
+    unit_price: '100',
+    pad: 'x'.repeat(1_100_000),
+  });
+  const res = await fetch(ctx.base + '/api/purchases', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: big,
+  });
+  assert.equal(res.status, 413);
+  assert.equal((await res.json()).error, 'Слишком большое тело запроса');
+  assert.equal(ctx.db.prepare('SELECT COUNT(*) AS n FROM purchase_lots').get().n, 3);
+
+  // После 413 сервер отвечает на обычные запросы
+  const meta = await getJson(ctx.base, '/api/meta');
+  assert.equal(meta.status, 200);
+});
+
+test('API: /api/purchases отдаёт остаток партии на конец периода и сходится с /api/stock', async (t) => {
+  const ctx = await startTestServer();
+  t.after(() => ctx.close());
+
+  const purchases = await getJson(ctx.base, '/api/purchases?from=2026-12-01&to=2026-12-06');
+  assert.equal(purchases.status, 200);
+  const byId = Object.fromEntries(purchases.body.items.map((p) => [p.external_id, p]));
+  assert.equal(byId['PUR-003'].remaining_qty, 5);
+
+  const stock = await getJson(ctx.base, '/api/stock?to=2026-12-06');
+  assert.equal(
+    purchases.body.items.reduce((sum, p) => sum + p.remaining_qty, 0),
+    stock.body.total.qty
+  );
+
+  // На 07.12 партия B уже списана на 2 шт
+  const later = await getJson(ctx.base, '/api/purchases?from=2026-12-01&to=2026-12-07');
+  const byIdLater = Object.fromEntries(later.body.items.map((p) => [p.external_id, p]));
+  assert.equal(byIdLater['PUR-003'].remaining_qty, 3);
+});

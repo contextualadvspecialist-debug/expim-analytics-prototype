@@ -18,3 +18,12 @@ test('деньги: некорректный формат отклоняется
     assert.equal(parseRubToKopecks(bad), null, `ожидали null для ${String(bad)}`);
   }
 });
+
+test('деньги: число с дробной частью больше 2 знаков и отрицательное число отклоняются', () => {
+  for (const bad of [1.234, 0.001, -10, -0.01, 100.0001]) {
+    assert.equal(parseRubToKopecks(bad), null, `ожидали null для ${bad}`);
+  }
+  assert.equal(parseRubToKopecks(1234.56), 123456);
+  assert.equal(parseRubToKopecks(800.5), 80050);
+  assert.equal(parseRubToKopecks(0.1), 10);
+});

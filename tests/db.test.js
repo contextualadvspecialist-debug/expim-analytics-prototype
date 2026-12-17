@@ -212,8 +212,12 @@ test('БД: валидация ручного ввода операций', () =
     { ...valid, doc_date: '2026-13-40' },
     { ...valid, qty: 0 },
     { ...valid, qty: 1.5 },
+    { ...valid, qty: '2' },
     { ...valid, unit_price: 'abc' },
     { ...valid, unit_price: '-5' },
+    { ...valid, unit_price: 1.234 },
+    { ...valid, unit_price: -1 },
+    { ...valid, product_id: '1' },
     { ...valid, product_id: 999999 },
   ];
   for (const input of badPurchases) {
@@ -314,4 +318,138 @@ test('БД: изменение данных в mock API ловится по payl
     fs.rmSync(tmp, { recursive: true, force: true });
   }
   db.close();
+});
+
+test('БД: остаток партии в поступлениях считается на конец периода и сходится с остатками', () => {
+  const db = seededDb();
+
+  // Период 01.12–06.12: продажа B от 07.12 ещё не списана, у PUR-003 остаток 5 из 5
+  const inPeriod = dbm.listPurchases(db, '2026-12-01', '2026-12-06');
+  const byId = Object.fromEntries(inPeriod.map((p) => [p.external_id, p]));
+  assert.equal(byId['PUR-001'].remaining_qty, 0);
+  assert.equal(byId['PUR-002'].remaining_qty, 1);
+  assert.equal(byId['PUR-003'].remaining_qty, 5);
+
+  const stock = dbm.getStock(db, '2026-12-06');
+  assert.equal(stock.total.qty, 6);
+  assert.equal(inPeriod.reduce((sum, p) => sum + p.remaining_qty, 0), stock.total.qty);
+
+  // На полном периоде (по 07.12) партия B уже списана на 2 шт: 5 − 2 = 3
+  const full = Object.fromEntries(
+    dbm.listPurchases(db, '2026-12-01', '2026-12-07').map((p) => [p.external_id, p])
+  );
+  assert.equal(full['PUR-003'].remaining_qty, 3);
+  assert.equal(full['PUR-002'].remaining_qty, 1);
+
+  // Ручная продажа 09.12 уменьшает остаток на дату «по» 09.12, но не задним числом на 07.12
+  dbm.createSale(db, {
+    marketplace_code: 'wb',
+    product_id: productId(db, 'B'),
+    doc_date: '2026-12-09',
+    qty: 1,
+    unit_price: '1000',
+  });
+  const afterManual = Object.fromEntries(
+    dbm.listPurchases(db, '2026-12-01', '2026-12-09').map((p) => [p.external_id, p])
+  );
+  assert.equal(afterManual['PUR-003'].remaining_qty, 2);
+  const beforeManual = Object.fromEntries(
+    dbm.listPurchases(db, '2026-12-01', '2026-12-07').map((p) => [p.external_id, p])
+  );
+  assert.equal(beforeManual['PUR-003'].remaining_qty, 3);
+  db.close();
+});
+
+test('БД: расход без продажи (sale_id = NULL) виден в сводке и разрезах', () => {
+  const db = seededDb();
+  const idA = productId(db, 'A');
+  db.prepare(
+    `INSERT INTO expenses (external_id, sale_id, marketplace_code, product_id, expense_type, amount_kopecks, doc_date)
+     VALUES ('TEST-EXP-ORPHAN', NULL, 'ozon', ?, 'other', 50000, '2026-12-08')`
+  ).run(idA);
+
+  // Граница периода расширяется на дату расхода
+  assert.equal(dbm.getMeta(db).bounds.max, '2026-12-08');
+
+  // День только с расходом: сводка, товары и площадка дают одинаковую прибыль −500 ₽
+  const onlyExpense = dbm.getReports(db, '2026-12-08', '2026-12-08');
+  assert.equal(onlyExpense.summary.revenue_kopecks, 0);
+  assert.equal(onlyExpense.summary.expenses_kopecks, 50000);
+  assert.equal(onlyExpense.summary.profit_kopecks, -50000);
+  assert.equal(onlyExpense.products.length, 1);
+  assert.equal(onlyExpense.products[0].sku, 'A');
+  assert.equal(onlyExpense.products[0].sold_qty, 0);
+  assert.equal(onlyExpense.products[0].revenue_kopecks, 0);
+  assert.equal(onlyExpense.products[0].expenses_kopecks, 50000);
+  assert.equal(onlyExpense.products[0].profit_kopecks, -50000);
+  assert.equal(onlyExpense.products[0].margin_percent, null);
+  assert.equal(onlyExpense.marketplaces.length, 1);
+  assert.equal(onlyExpense.marketplaces[0].marketplace_code, 'ozon');
+  assert.equal(onlyExpense.marketplaces[0].sold_qty, 0);
+  assert.equal(onlyExpense.marketplaces[0].expenses_kopecks, 50000);
+  assert.equal(onlyExpense.marketplaces[0].profit_kopecks, -50000);
+  assert.equal(onlyExpense.marketplaces[0].margin_percent, null);
+  assert.equal(onlyExpense.expenses.length, 1);
+  assert.equal(onlyExpense.expenses[0].expense_type, 'other');
+  assert.equal(onlyExpense.expenses[0].share_percent, 100);
+
+  // В общем периоде сумма разрезов сходится со сводкой
+  const all = dbm.getReports(db, '2026-12-01', '2026-12-08');
+  assert.equal(all.summary.expenses_kopecks, 179000);
+  assert.equal(all.summary.profit_kopecks, 111000);
+  assert.equal(
+    all.products.reduce((sum, p) => sum + p.expenses_kopecks, 0),
+    all.summary.expenses_kopecks
+  );
+  assert.equal(
+    all.products.reduce((sum, p) => sum + p.profit_kopecks, 0),
+    all.summary.profit_kopecks
+  );
+  const byMp = Object.fromEntries(all.marketplaces.map((m) => [m.marketplace_code, m]));
+  assert.equal(byMp.ozon.expenses_kopecks, 149000);
+  assert.equal(byMp.ozon.profit_kopecks, 91000);
+  assert.equal(byMp.wb.profit_kopecks, 20000);
+  const bySku = Object.fromEntries(all.products.map((p) => [p.sku, p]));
+  assert.equal(bySku.A.expenses_kopecks, 135000);
+  assert.equal(bySku.A.profit_kopecks, 35000);
+  db.close();
+});
+
+test('БД: импорт отклоняет некорректные даты в продажах и расходах с полным откатом', () => {
+  const corruptions = [
+    { file: 'ozon_sales.json', label: 'Ozon', mutate: (d) => { d.postings[0].created_at = '07.12.2026'; } },
+    { file: 'wb_sales.json', label: 'WB', mutate: (d) => { d.sales[0].date = '2026-02-30'; } },
+    { file: 'ozon_expenses.json', label: 'расходе', mutate: (d) => { d.report[0].date = 'not-a-date'; } },
+  ];
+  for (const { file, label, mutate } of corruptions) {
+    const db = seededDb();
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'expim-mock-'));
+    try {
+      const mockDir = path.join(dbm.ROOT, 'mock_api');
+      for (const name of fs.readdirSync(mockDir)) {
+        fs.copyFileSync(path.join(mockDir, name), path.join(tmp, name));
+      }
+      const data = JSON.parse(fs.readFileSync(path.join(tmp, file), 'utf8'));
+      mutate(data);
+      fs.writeFileSync(path.join(tmp, file), JSON.stringify(data, null, 2));
+
+      // Валидное новое поступление в том же импорте: при ошибке оно тоже не должно сохраниться
+      const purchasesPath = path.join(tmp, 'purchases.json');
+      const purchases = JSON.parse(fs.readFileSync(purchasesPath, 'utf8'));
+      purchases.purchases.push({ id: 'PUR-BAD', date: '2026-12-10', sku: 'A', qty: 1, price: 100 });
+      fs.writeFileSync(purchasesPath, JSON.stringify(purchases, null, 2));
+
+      assert.throws(
+        () => dbm.importMockData(db, { mockDir: tmp }),
+        new RegExp(`Некорректная дата.*${label}`),
+        `ожидали ошибку даты для ${file}`
+      );
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM purchase_lots').get().n, 3);
+      assert.equal(db.prepare('SELECT COUNT(*) AS n FROM sales').get().n, 3);
+      assert.equal(dbm.getReports(db, '2026-12-01', '2026-12-31').summary.profit_kopecks, 161000);
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true });
+      db.close();
+    }
+  }
 });

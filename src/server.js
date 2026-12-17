@@ -29,30 +29,43 @@ const MIME = {
   '.ico': 'image/x-icon',
 };
 
-function sendJson(res, status, payload) {
+function sendJson(res, status, payload, extraHeaders = {}) {
   const body = JSON.stringify(payload);
   res.writeHead(status, {
     'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
     'Content-Length': Buffer.byteLength(body),
+    ...extraHeaders,
   });
   res.end(body);
 }
+
+const MAX_BODY_BYTES = 1_000_000;
 
 function readJsonBody(req) {
   return new Promise((resolve, reject) => {
     const chunks = [];
     let size = 0;
+    let tooLarge = false;
     req.on('data', (chunk) => {
+      if (tooLarge) return;
       size += chunk.length;
-      if (size > 1_000_000) {
-        reject(new dbm.AppError(413, 'Слишком большое тело запроса'));
-        req.destroy();
+      if (size > MAX_BODY_BYTES) {
+        // тело дочитываем до конца и только потом отвечаем 413: резкий destroy()
+        // обрывает соединение раньше, чем клиент получает статус и JSON с ошибкой
+        tooLarge = true;
+        chunks.length = 0;
         return;
       }
       chunks.push(chunk);
     });
     req.on('end', () => {
+      if (tooLarge) {
+        const error = new dbm.AppError(413, 'Слишком большое тело запроса');
+        error.closeConnection = true;
+        reject(error);
+        return;
+      }
       if (!chunks.length) return resolve({});
       try {
         resolve(JSON.parse(Buffer.concat(chunks).toString('utf8')));
@@ -169,7 +182,7 @@ function createServer(db) {
       }
     } catch (error) {
       if (error instanceof dbm.AppError) {
-        sendJson(res, error.status, { error: error.message });
+        sendJson(res, error.status, { error: error.message }, error.closeConnection ? { Connection: 'close' } : {});
       } else {
         console.error('[server] Необработанная ошибка:', error);
         sendJson(res, 500, { error: 'Внутренняя ошибка сервера' });
